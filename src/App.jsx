@@ -241,6 +241,19 @@ export default function App() {
   };
 
   // ABRIR MODAL DE COTIZAR
+  const abrirModalCotizar = (p) => {
+    // Si es administrador, permitimos editar la pieza directamente al hacer clic
+    if (isAdmin) {
+      if (window.confirm(`¿Deseas editar la pieza "${p.titulo}" en el catálogo?`)) {
+        seleccionarParaEditar(p);
+        return;
+      }
+    }
+    setSelectedPiezaModal(p);
+    setSimNivelServicio(p.nivel_servicio_estimativo || 2);
+    setSimMargenGanancia(p.margen_ganancia_estimativo !== undefined ? p.margen_ganancia_estimativo : 50);
+  };
+
   const abrirModalCotizarPedido = (pd) => {
     setPedidoCotizando(pd);
     const cant = pd.cantidad || 1;
@@ -321,7 +334,7 @@ export default function App() {
     setFabFabricante('NiVa');
   };
 
-  // CONFIRMAR FABRICACIÓN Y TRASPASAR A VENTAS CON LOS DATOS ELEGIDOS
+  // CONFIRMAR FABRICACIÓN Y TRASPASAR A VENTAS
   const confirmarFabricacionYTransferir = async () => {
     if (!pedidoFabricandoModal) return;
     const pd = pedidoFabricandoModal;
@@ -430,6 +443,28 @@ export default function App() {
     } else alert(error.message);
   };
 
+  // ELIMINAR PIEZA DEL CATÁLOGO DE FORMA SEGURA (VALIDA PEDIDOS ACTIVOS)
+  const eliminarPiezaCatalogo = async (piezaId, tituloPieza) => {
+    // Verificar si hay pedidos activos usándola
+    const pedidosUsandoPieza = pedidos.filter(p => p.pieza_id === piezaId);
+    if (pedidosUsandoPieza.length > 0) {
+      alert(`⚠️ No se puede eliminar la pieza "${tituloPieza}" porque hay ${pedidosUsandoPieza.length} pedido(s) activo(s) en curso usando este ítem. Terminá o reasigná esos pedidos primero.`);
+      return;
+    }
+
+    if (window.confirm(`¿Estás seguro de eliminar "${tituloPieza}" del catálogo?`)) {
+      const { error } = await supabase.from('piezas').delete().eq('id', piezaId);
+      if (!error) {
+        setSuccessMsg('¡Pieza eliminada del catálogo!');
+        setSelectedPiezaModal(null);
+        cargarDatos();
+        setTimeout(() => setSuccessMsg(''), 3000);
+      } else {
+        alert(error.message);
+      }
+    }
+  };
+
   // AGRUPACIÓN Y ORDENAMIENTO DE PEDIDOS
   const obtenerPedidosProcesados = () => {
     const prioridadesPorCliente = {};
@@ -481,12 +516,6 @@ export default function App() {
         setTimeout(() => setSuccessMsg(''), 3000);
       } else alert(error.message);
     }
-  };
-
-  const abrirModalCotizar = (p) => {
-    setSelectedPiezaModal(p);
-    setSimNivelServicio(p.nivel_servicio_estimativo || 2);
-    setSimMargenGanancia(p.margen_ganancia_estimativo !== undefined ? p.margen_ganancia_estimativo : 50);
   };
 
   const guardarValorEstimativo = async () => {
@@ -618,6 +647,7 @@ export default function App() {
   };
 
   const seleccionarParaEditar = (p) => {
+    setSelectedPiezaModal(null);
     setPiezasForm({
       id: p.id,
       titulo: p.titulo,
@@ -1142,6 +1172,12 @@ export default function App() {
         {/* PESTAÑA: COTIZAR PIEZA DEL CATÁLOGO */}
         {activeTab === 'cotizar' && (
           <div className="space-y-4">
+            {isAdmin && (
+              <div className="bg-amber-500/10 border border-amber-500/30 p-2.5 rounded-xl text-amber-300 text-xs flex items-center justify-between">
+                <span>🔓 Modo Admin Activo: Hacé clic en cualquier ítem para editarlo o borrarlo.</span>
+              </div>
+            )}
+
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-500" />
               <input
@@ -1175,7 +1211,9 @@ export default function App() {
                     <div
                       key={p.id}
                       onClick={() => abrirModalCotizar(p)}
-                      className="bg-slate-900 border border-slate-800 hover:border-emerald-500/50 rounded-2xl overflow-hidden flex flex-col justify-between cursor-pointer transition group shadow-md"
+                      className={`bg-slate-900 border rounded-2xl overflow-hidden flex flex-col justify-between cursor-pointer transition group shadow-md ${
+                        isAdmin ? 'border-amber-500/40 hover:border-amber-400' : 'border-slate-800 hover:border-emerald-500/50'
+                      }`}
                     >
                       <div className="relative w-full aspect-square bg-slate-950 flex items-center justify-center overflow-hidden p-1">
                         {p.imagen_principal_url ? (
@@ -1188,7 +1226,11 @@ export default function App() {
                           {p.codigo}
                         </span>
 
-                        {p.es_multicolor && (
+                        {isAdmin ? (
+                          <span className="absolute top-2 right-2 bg-amber-500 text-slate-950 font-bold text-[10px] px-2 py-0.5 rounded shadow">
+                            EDITAR
+                          </span>
+                        ) : p.es_multicolor && (
                           <span className="absolute top-2 right-2 bg-amber-500/20 text-amber-300 p-1 rounded-md border border-amber-500/30">
                             <Sparkles className="w-3 h-3" />
                           </span>
@@ -1710,7 +1752,7 @@ export default function App() {
           </div>
         )}
 
-        {/* MODAL DETALLE & COTIZADOR EN CATÁLOGO */}
+        {/* MODAL DETALLE & COTIZADOR EN CATÁLOGO (+ OPCIÓN ADMIN EDITAR/BORRAR) */}
         {selectedPiezaModal && (
           <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 z-50">
             <div className="bg-slate-900 border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
@@ -1811,11 +1853,31 @@ export default function App() {
                 <Check className="w-4 h-4" />
                 <span>Establecer como Precio Estimativo</span>
               </button>
+
+              {/* BOTONES EXCLUSIVOS DE ADMINISTRADOR EN EL MODAL */}
+              {isAdmin && (
+                <div className="pt-3 border-t border-slate-800 flex gap-2">
+                  <button
+                    onClick={() => seleccionarParaEditar(selectedPiezaModal)}
+                    className="flex-1 bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center space-x-1.5 transition"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                    <span>Editar Ítem</span>
+                  </button>
+                  <button
+                    onClick={() => eliminarPiezaCatalogo(selectedPiezaModal.id, selectedPiezaModal.titulo)}
+                    className="bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center justify-center space-x-1 transition"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Borrar</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* PESTAÑA: AÑADIR PIEZA */}
+        {/* PESTAÑA: AÑADIR / EDITAR PIEZA */}
         {(activeTab === 'anadir' || (piezasForm.id && activeTab !== 'editar')) && (
           <div className="space-y-5">
             <div className="flex justify-between items-center">
